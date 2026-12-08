@@ -1,0 +1,156 @@
+{
+  "assumptions": {
+    "prior": {
+      "tool_life_min": [
+        230,
+        30
+      ],
+      "tool_shape": [
+        4.0,
+        1.0
+      ],
+      "overstrain_kminNm": [
+        12.0,
+        2.0
+      ],
+      "power_low_kW": [
+        3.0,
+        1.0
+      ],
+      "power_high_kW": [
+        9.5,
+        1.5
+      ],
+      "heat_dT_K": [
+        9.0,
+        1.5
+      ],
+      "heat_rpm": [
+        1400,
+        150
+      ]
+    },
+    "cost_tool_change": 50.0,
+    "cost_failure": 1000.0
+  },
+  "data": {
+    "operations": 10000,
+    "train": 8064,
+    "holdout": 1936,
+    "tool_lives": 120,
+    "tool_failures": 46,
+    "failures": {
+      "TWF": 46,
+      "HDF": 115,
+      "PWF": 95,
+      "OSF": 98,
+      "RNF": 19
+    }
+  },
+  "diagnostics": {
+    "max_rhat": 1.004,
+    "min_ess": 482,
+    "divergences": 0
+  },
+  "holdout": {
+    "OSF": {
+      "observed": 21,
+      "predicted": {
+        "median": 21.0,
+        "lo90": 19.0,
+        "hi90": 23.0
+      }
+    },
+    "PWF": {
+      "observed": 22,
+      "predicted": {
+        "median": 22.0,
+        "lo90": 19.0,
+        "hi90": 24.0
+      }
+    },
+    "HDF": {
+      "observed": 27,
+      "predicted": {
+        "median": 27.0,
+        "lo90": 24.0,
+        "hi90": 30.0
+      }
+    },
+    "top2pct_catch": {
+      "caught": 38,
+      "total": 65
+    }
+  },
+  "limits": {
+    "overstrain_L_kminNm": {
+      "median": 10.98,
+      "lo90": 10.94,
+      "hi90": 11.03
+    },
+    "overstrain_M_kminNm": {
+      "median": 12.13,
+      "lo90": 11.93,
+      "hi90": 12.37
+    },
+    "overstrain_H_kminNm": {
+      "median": 12.24,
+      "lo90": 11.75,
+      "hi90": 13.1
+    },
+    "power_low_kW": {
+      "median": 3.49,
+      "lo90": 3.46,
+      "hi90": 3.51
+    },
+    "power_high_kW": {
+      "median": 9.0,
+      "lo90": 8.99,
+      "hi90": 9.03
+    },
+    "heat_dT_K": {
+      "median": 8.59,
+      "lo90": 8.57,
+      "hi90": 8.61
+    },
+    "heat_rpm": {
+      "median": 1381.0,
+      "lo90": 1379.0,
+      "hi90": 1383.0
+    }
+  },
+  "tools": {
+    "life_median": {
+      "median": 228.0,
+      "lo90": 225.0,
+      "hi90": 231.0
+    },
+    "shape": {
+      "median": 17.8,
+      "lo90": 14.8,
+      "hi90": 21.0
+    },
+    "current_change_at": 215,
+    "best_change_at": 160,
+    "cost_per_hour_current": {
+      "median": 248.7,
+      "lo90": 230.1,
+      "hi90": 269.1
+    },
+    "cost_per_hour_best": {
+      "median": 19.2,
+      "lo90": 18.8,
+      "hi90": 20.0
+    },
+    "saving_per_hour": {
+      "median": 229.4,
+      "lo90": 211.2,
+      "hi90": 248.9
+    },
+    "p_twf_at_200": {
+      "median": 0.064,
+      "lo90": 0.04,
+      "hi90": 0.1
+    }
+  }
+}

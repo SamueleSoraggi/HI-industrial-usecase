@@ -1,0 +1,486 @@
+---
+title: "When should the tool come out?"
+subtitle: "How a milling line could avoid **nine in ten wear-related failures** by changing tools about half an hour earlier, and know how sure it can be of every number."
+description: "Interactive Bayesian failure-risk analysis of 10,000 machining operations and 120 tool lives, with live what-if questions."
+format:
+  html:
+    toc: true
+    toc-title: "On this page"
+    css: styles.css
+    page-layout: article
+execute:
+  echo: false
+---
+
+```{ojs}
+//| output: false
+W = FileAttachment("results/web.json").json()
+q = (a, p) => d3.quantile(a, p)
+ci = a => ({lo: q(a, 0.05), mid: q(a, 0.5), hi: q(a, 0.95)})
+share = (a, f) => a.filter(f).length / a.length
+sig = x => 1 / (1 + Math.exp(-x))
+pct = d3.format(".1%")
+pct0 = d3.format(".0%")
+int = d3.format(",.0f")
+dec1 = d3.format(".1f")
+eur = x => (x < 0 ? "−€" : "€") + d3.format(",.0f")(Math.abs(x))
+navy = "#1f4e79"
+red = "#c0392b"
+green = "#2e7d4f"
+amber = "#c98a00"
+grey = "#9aa5b1"
+S = W.weibull.k.length
+TYPES = ["L", "M", "H"]
+P = W.proc
+// failure chance of one operation for posterior draw j, per mode
+pOSF = (j, wear, torque, type) => sig((wear * torque / 1000 - P.theta[TYPES.indexOf(type)][j]) / P.w_s[j])
+pPWF = (j, power) => Math.min(1, sig((P.p_lo[j] - power) / P.w_lo[j]) + sig((power - P.p_hi[j]) / P.w_hi[j]))
+pHDF = (j, dT, rpm) => sig((P.t0[j] - dT) / P.w_t[j]) * sig((P.r0[j] - rpm / 1000) / P.w_r[j])
+kW = (torque, rpm) => torque * rpm * 2 * Math.PI / 60 / 1000
+```
+
+::: {.hero-stats}
+::: {.stat}
+[−90%]{.big}
+wear-related failures, by changing tools at about 180 minutes of wear instead of 215
+:::
+::: {.stat}
+[2% → 60%]{.big}
+checking the 2% riskiest operations catches 60% of process failures the model had never seen
+:::
+::: {.stat}
+[2 failures]{.big}
+are all the data holds for the premium variant. The model says so, instead of pretending to know its limit.
+:::
+:::
+
+::: {.assumptions}
+[**Your numbers.** What a planned tool change and an unplanned failure cost you. Every cost below follows them.]{.bar-title}
+
+```{ojs}
+viewof cTool = Inputs.range([10, 300], {value: W.costs.tool, step: 5, label: "Planned tool change (€)"})
+viewof cFail = Inputs.range([100, 5000], {value: W.costs.failure, step: 50, label: "Unplanned failure (€)"})
+html`<div class="be">One failure costs as much as <b>${int(cFail / cTool)}</b> planned changes</div>`
+```
+:::
+
+## The problem every production line has
+
+A milling machine cuts parts all day. Its tool wears down. Change it too early and you throw away good tools and stop the line more often. Change it too late and the tool breaks mid-job: scrapped parts, a damaged spindle, an unplanned stop.
+
+Other failures have nothing to do with the tool. Run the spindle too slowly with too little cooling and it overheats. Ask for too much or too little power and the drive trips. Push a worn tool too hard and it gives way.
+
+Engineers know roughly where these limits are. Datasheets give ratings, and operators know which jobs are risky. But **"roughly" isn't a maintenance plan**, and failures are rare, so there are few examples to learn from. The real questions are:
+
+- *When exactly should the tool be changed?*
+- *What happens if we run faster, cut harder, or the cooling degrades in summer?*
+- *Which jobs are dangerous for which product?*
+- *And for each answer: how sure can we be, with only a few dozen failures on record?*
+
+This page answers them on **10,000 machining operations** from the [AI4I 2020 predictive-maintenance dataset](https://archive.ics.uci.edu/dataset/601/ai4i+2020+predictive+maintenance+dataset). Everything below is live: **move the sliders and the answers recompute in your browser** from the fitted model. Start with your own costs in the yellow bar: they stay with you down the page.
+
+::: {.callout-important}
+## Honest about the data
+Real maintenance data is almost never published, so this dataset is **synthetic**: built by its authors to behave like a real milling process. That has one big advantage for a demo. The authors documented the true limits they used, so **we can check whether the model found them**. It did; see [What the model learned](#what-the-model-learned).
+:::
+
+## How the model thinks
+
+A classical analysis would look for patterns in the failures alone. With 46 tool breakages and a few dozen of each other failure, that is thin. A Bayesian model starts from **what engineers already know**, then lets the data correct it, and reports **how sure it is** of every number.
+
+```{mermaid}
+%%| fig-width: 7
+flowchart LR
+  H["<b>Engineering knowledge</b><br/>tool life ~230 min<br/>overstrain rating ~12,000 min·Nm<br/>power, heat limits"] --> M
+  D["<b>Data</b><br/>10,000 operations<br/>120 tool lives<br/>339 failures"] --> M
+  M(("<b>Bayesian<br/>model</b>")) --> P["<b>Answers with uncertainty</b><br/>failure risk per operation<br/>and per tool, with a range"]
+  P --> Q["<b>What-if questions</b><br/>change a setting,<br/>see the consequence"]
+```
+
+1. **Engineering knowledge.** Before seeing any data, an engineer can say "a tool lasts about 230 minutes of cutting" and "this tool is rated for about 12,000 min·Nm of wear × torque". Each becomes a starting point with an honest margin (a *prior*).
+2. **Data.** Every tool that breaks, and every tool changed before it broke, tells the model something. A tool changed at 210 minutes without breaking still says: *it lasted at least 210*.
+3. **Physics-shaped model.** Each failure type gets the form engineers expect: risk rises sharply past a physical limit. The model only has to learn *where* the limit is and *how sharp* it is, not rediscover physics.
+
+### Engineer meets data
+
+Set what an engineer believes about tool life, and how sure they are. Then let the model see more and more of the plant's tool history. The grey curve is the engineer's belief alone. The blue curve is the model's answer after the data.
+
+```{ojs}
+viewof prLife = Inputs.range([150, 300], {value: 230, step: 5, label: "Engineer: typical tool life (min)"})
+viewof prSd = Inputs.range([5, 100], {value: 30, step: 5, label: "Engineer: give or take (min)"})
+viewof nTools = Inputs.range([0, W.tools.life.length], {value: 10, step: 1, label: "Tool lives seen by the model"})
+```
+
+```{ojs}
+//| output: false
+// Grid version of the tool-life model: Weibull(shape k, scale lam), right-censored lives
+kG = d3.range(80).map(i => Math.exp(i * Math.log(40) / 79))
+lG = d3.range(120, 321, 1)
+cells = kG.flatMap(k => lG.map(lam => ({k, lam, med: lam * Math.pow(Math.LN2, 1 / k), lp0: -((Math.log(k) - Math.log(W.prior.tool_shape[0])) ** 2) / 2})))
+gridPost = (m, s, n) => {
+  const L = W.tools.life.slice(0, n), F = W.tools.failed.slice(0, n)
+  const lp = cells.map(c => {
+    let v = c.lp0 - (c.lam - m) ** 2 / (2 * s * s)
+    for (let i = 0; i < L.length; i++) {
+      const lr = Math.log(L[i] / c.lam)
+      v += (F[i] ? Math.log(c.k / c.lam) + (c.k - 1) * lr : 0) - Math.exp(c.k * lr)
+    }
+    return v
+  })
+  const mx = d3.max(lp), w = lp.map(v => Math.exp(v - mx)), tot = d3.sum(w)
+  return w.map(v => v / tot)
+}
+wq = (vals, w, p) => { const o = d3.range(vals.length).sort((a, b) => vals[a] - vals[b]); let c = 0; for (const i of o) { c += w[i]; if (c >= p) return vals[i] } return vals[o.at(-1)] }
+wPrior = gridPost(prLife, prSd, 0)
+wPost = gridPost(prLife, prSd, nTools)
+meds = cells.map(c => c.med)
+p200 = cells.map(c => 1 - Math.exp(-Math.pow(200 / c.lam, c.k)))
+hist = (w, name) => {
+  const b = d3.rollup(d3.range(cells.length), ix => d3.sum(ix, i => w[i]), i => Math.round(meds[i] / 2) * 2)
+  const m = d3.max(b.values())
+  return d3.range(100, 322, 2).map(x => ({x, y: (b.get(x) || 0) / m, name}))
+}
+demoRows = [...hist(wPrior, "Engineer's belief alone"), ...hist(wPost, "Model answer after the data")]
+nFail = d3.sum(W.tools.failed.slice(0, nTools))
+```
+
+```{ojs}
+Plot.plot({
+  height: 240, marginLeft: 10,
+  x: {label: "Median tool life (minutes of cutting) →", domain: [100, 320]},
+  y: {axis: null, domain: [0, 1.1]},
+  color: {legend: true, domain: ["Engineer's belief alone", "Model answer after the data"], range: [grey, navy]},
+  marks: [
+    Plot.areaY(demoRows.filter(d => d.name.startsWith("Model")), {x: "x", y: "y", fill: navy, fillOpacity: 0.15, curve: "step"}),
+    Plot.line(demoRows, {x: "x", y: "y", stroke: "name", z: "name", strokeWidth: 2, curve: "step"}),
+    Plot.ruleX([200], {stroke: red, strokeDasharray: "3,3"}),
+    Plot.text([200], {x: d => d, y: 1.05, text: () => "200 min", fill: red, textAnchor: "end", dx: -4})
+  ]
+})
+```
+
+```{ojs}
+html`<div class="qa">${md`After **${nTools} tool lives** (${nFail} broke, ${nTools - nFail} were changed in time), the model puts the median tool life at **${int(wq(meds, wPost, 0.5))} min** (90% range ${int(wq(meds, wPost, 0.05))}–${int(wq(meds, wPost, 0.95))}). The chance a tool breaks before 200 minutes: **${pct(wq(p200, wPost, 0.5))}** (${pct(wq(p200, wPost, 0.05))}–${pct(wq(p200, wPost, 0.95))}). ${nTools < 15 ? "With this few tools, the engineer's belief still carries most of the weight. Try a confident but wrong engineer (say 280 ± 10) and watch the data pull them back as tools accumulate." : nTools < 60 ? "The data is taking over: the range narrows with every tool." : "With this much history, the data speaks for itself, whatever the engineer started from (unless they were extremely sure of something wrong)."}`}</div>`
+```
+
+::: {.callout-note collapse="true"}
+## For the engineers and statisticians: the full model
+
+**Tool life.** Each of the 120 tool lives $t_i$ (minutes of wear) follows a Weibull distribution, $t_i \sim \text{Weibull}(k, \lambda)$. Tools changed before failing are *right-censored*: they contribute $P(T > t_i)$. Priors: $\lambda \sim \mathcal N(230, 30)$ min, $k \sim \text{LogNormal}(\log 4, 1)$ (wear-out: risk rises with age).
+
+**Process failures.** For each operation, with wear $w$, torque $\tau$, speed $n$, power $P = \tau \cdot 2\pi n / 60$ and cooling margin $\Delta T$ (process minus air temperature):
+
+$$
+\begin{aligned}
+P(\text{overstrain}) &= \operatorname{logit}^{-1}\!\big((w\tau - \theta_{\text{variant}})/s_\theta\big), \quad \theta_v \sim \mathcal N(\mu_\theta, \sigma_\theta),\ \mu_\theta \sim \mathcal N(12{,}000, 2{,}000) \\
+P(\text{power}) &= \operatorname{logit}^{-1}\!\big((P_{\text{lo}} - P)/s_1\big) + \operatorname{logit}^{-1}\!\big((P - P_{\text{hi}})/s_2\big), \quad P_{\text{lo}} \sim \mathcal N(3, 1)\,\text{kW},\ P_{\text{hi}} \sim \mathcal N(9.5, 1.5)\,\text{kW} \\
+P(\text{heat}) &= \operatorname{logit}^{-1}\!\big((T_0 - \Delta T)/s_3\big)\cdot\operatorname{logit}^{-1}\!\big((n_0 - n)/s_4\big), \quad T_0 \sim \mathcal N(9, 1.5)\,\text{K},\ n_0 \sim \mathcal N(1400, 150)\,\text{rpm}
+\end{aligned}
+$$
+
+The three product variants' overstrain limits are **partially pooled**: a variant with few failures borrows strength from the others. The widths $s$ (how gradual each limit is) have log-normal priors of a few percent of the limit: real machines don't switch from safe to broken at one exact number.
+
+Fitted in PyMC with NUTS (2 chains × 1,000 draws, R̂ ≤ `{ojs} W.diagnostics.max_rhat`). The process model is fitted on a random 80% of operations; the other 20% are held out to test it. The demo above is the same tool-life model, computed on a grid in your browser.
+:::
+
+## What the model learned
+
+The dataset's authors documented the true limits they built in. The model never saw them. Here is what it found from the data alone, starting from the engineers' rough priors:
+
+```{ojs}
+limRows = [
+  ["Overstrain limit, low-grade (L)", "min·Nm", W.prior.overstrain_kminNm, P.theta[0], 1000, 11000],
+  ["Overstrain limit, medium (M)", "min·Nm", W.prior.overstrain_kminNm, P.theta[1], 1000, 12000],
+  ["Overstrain limit, premium (H)", "min·Nm", W.prior.overstrain_kminNm, P.theta[2], 1000, 13000],
+  ["Minimum power", "W", W.prior.power_low_kW, P.p_lo, 1000, 3500],
+  ["Maximum power", "W", W.prior.power_high_kW, P.p_hi, 1000, 9000],
+  ["Minimum cooling margin", "K", W.prior.heat_dT_K, P.t0, 1, 8.6],
+  ["Minimum speed (with low cooling)", "rpm", [W.prior.heat_rpm[0] / 1000, W.prior.heat_rpm[1] / 1000], P.r0, 1000, 1380]
+].map(([name, unit, pr, draws, f, truth]) => ({name, unit, pr: [pr[0] * f, pr[1] * f], c: ci(draws.map(x => x * f)), truth}))
+fmt = (x, u) => u === "K" ? d3.format(".2f")(x) : int(x)
+html`<table class="table limits">
+<thead><tr><th>Limit</th><th>Engineer's prior</th><th>Model, from data (90% range)</th><th>True value</th></tr></thead>
+<tbody>${limRows.map(r => html`<tr><td>${r.name}</td><td>${fmt(r.pr[0], r.unit)} ± ${fmt(r.pr[1], r.unit)} ${r.unit}</td><td><b>${fmt(r.c.mid, r.unit)}</b> (${fmt(r.c.lo, r.unit)}–${fmt(r.c.hi, r.unit)}) ${r.unit}</td><td>${fmt(r.truth, r.unit)} ${r.unit}</td></tr>`)}</tbody></table>`
+```
+
+Six of seven limits are pinned down within about 1%, from priors that were off by as much as 14%. The seventh is the interesting one. **The premium variant had only 2 overstrain failures**, so the model gives a wide range and leans on what it learned from the other variants. Its true limit, 13,000, sits at the top edge of that range: with so little evidence the model errs on the cautious side, which is the right side to err on. A model that reported one number here would be confidently wrong. This one tells the engineer: *for premium parts, we don't know yet; be careful above 12,000*.
+
+### Can we trust it?
+
+Two checks against data the model was not fitted to.
+
+**Held-out operations.** The process model never saw these `{ojs} int(W.ops.type.length)` operations. Predicted failure counts against what really happened:
+
+```{ojs}
+html`<table class="table limits"><thead><tr><th>Failure type</th><th>Predicted (90% range)</th><th>Observed</th></tr></thead><tbody>
+${[["Overstrain", "OSF"], ["Power", "PWF"], ["Heat dissipation", "HDF"]].map(([n, k]) => html`<tr><td>${n}</td><td>${W.holdout[k].predicted.median} (${W.holdout[k].predicted.lo90}–${W.holdout[k].predicted.hi90})</td><td><b>${W.holdout[k].observed}</b></td></tr>`)}
+</tbody></table>`
+```
+
+**Tool life.** The black steps are the plant's tools as observed (a Kaplan-Meier curve, which accounts for tools changed before they broke). The blue band is the model.
+
+```{ojs}
+survT = d3.range(150, 261, 2)
+survBand = survT.map(t => ({t, ...ci(d3.range(S).map(j => Math.exp(-Math.pow(t / W.weibull.lam[j], W.weibull.k[j]))))}))
+kmPts = [{t: 150, s: 1}, ...W.km.map(([t, s]) => ({t, s})), {t: 260, s: W.km.at(-1)[1]}]
+Plot.plot({
+  height: 260, marginLeft: 50, grid: true,
+  x: {label: "Minutes of cutting →", domain: [150, 260]},
+  y: {label: "↑ Share of tools still intact", tickFormat: ".0%", domain: [0, 1]},
+  marks: [
+    Plot.areaY(survBand, {x: "t", y1: "lo", y2: "hi", fill: navy, fillOpacity: 0.25}),
+    Plot.line(survBand, {x: "t", y: "mid", stroke: navy, strokeWidth: 2}),
+    Plot.line(kmPts, {x: "t", y: "s", stroke: "#111", strokeWidth: 1.5, curve: "step-after"})
+  ]
+})
+```
+
+The predictions land on the observed counts, and the survival curve follows the plant's own tools. On real data the match will be looser than on this synthetic set, and the model's ranges are built to widen accordingly.
+
+## Four what-if questions
+
+Each question below is a decision a production or maintenance manager actually faces. Change the controls to explore it. Every answer is recomputed from 200 draws of the model, so the ranges are real uncertainty, not decoration.
+
+### 1. When should the tool be changed?
+
+Changing late uses each tool longer, but tools start breaking past 200 minutes, and a worn tool is also more likely to give way under load (overstrain). Changing early costs more tools. Move the change point and see the trade-off.
+
+```{ojs}
+viewof chAt = Inputs.range([140, 250], {value: 180, step: 2, label: "Change tool after (min of wear)"})
+viewof riskCap = Inputs.range([1, 30], {value: 5, step: 1, label: "Acceptable failures per 100 tools"})
+viewof chView = Inputs.radio(["Cost per hour of cutting", "Failures per 1,000 operations"], {value: "Cost per hour of cutting"})
+```
+
+```{ojs}
+//| output: false
+// per draw: chance the tool itself breaks before R, plus expected overstrain failures in its life
+toolStats = (R, j) => {
+  const k = W.weibull.k[j], lam = W.weibull.lam[j]
+  let used = 0
+  for (let t = 0; t <= R; t++) used += Math.exp(-Math.pow(t / lam, k))
+  const fails = 1 - Math.exp(-Math.pow(R / lam, k)) + W.osf_tool[(R - W.R_grid[0]) / 2][j]
+  return {fails, used, per1000: 1000 * fails * W.inc / used, cost: (cTool + cFail * fails) / (used / 60)}
+}
+grid1 = W.R_grid.filter(R => R >= 140 && R <= 250).map(R => {
+  const st = d3.range(S).map(j => toolStats(R, j))
+  return {R, fails: ci(st.map(s => s.fails)), per1000: ci(st.map(s => s.per1000)), cost: ci(st.map(s => s.cost)), costs: st.map(s => s.cost), tools1000: d3.median(st, s => 1000 * W.inc / s.used)}
+})
+now1 = grid1.find(d => d.R === W.tools.current - W.tools.current % 2)
+sel1 = grid1.find(d => d.R === chAt)
+best1 = d3.least(grid1, d => d.cost.mid)
+safe1 = d3.greatest(grid1.filter(d => d.fails.hi <= riskCap / 100), d => d.R)
+pCheaper = share(d3.range(S), j => sel1.costs[j] < now1.costs[j])
+```
+
+```{ojs}
+{
+  const y = chView.startsWith("Cost") ? "cost" : "per1000"
+  return Plot.plot({
+    height: 300, marginLeft: 60, grid: true,
+    x: {label: "Change tool after (minutes of wear) →"},
+    y: {label: y === "cost" ? "↑ Cost per hour of cutting (€)" : "↑ Wear-related failures per 1,000 operations", domain: [0, Math.min(d3.max(grid1, d => d[y].hi), y === "cost" ? 4 * now1.cost.hi : Infinity)], clamp: true},
+    marks: [
+      Plot.areaY(grid1, {x: "R", y1: d => d[y].lo, y2: d => d[y].hi, fill: navy, fillOpacity: 0.2}),
+      Plot.line(grid1, {x: "R", y: d => d[y].mid, stroke: navy, strokeWidth: 2}),
+      Plot.ruleX([now1.R], {stroke: "#777", strokeDasharray: "4,3"}),
+      Plot.text([now1.R], {x: d => d, frameAnchor: "top", text: () => "today", dy: 6, dx: 4, textAnchor: "start", fill: "#555"}),
+      Plot.ruleX([chAt], {stroke: red, strokeDasharray: "4,3"}),
+      Plot.dot([sel1], {x: "R", y: d => d[y].mid, fill: red, r: 6, stroke: "white"})
+    ]
+  })
+}
+```
+
+```{ojs}
+html`<div class="qa">${md`Changing at **${chAt} min**: the line sees **${dec1(sel1.fails.mid * 100)} wear-related failures per 100 tools** (90% range ${dec1(sel1.fails.lo * 100)}–${dec1(sel1.fails.hi * 100)}), that is **${dec1(sel1.per1000.mid)} per 1,000 operations**, using ${dec1(sel1.tools1000)} tools per 1,000 operations. Cost: **${eur(sel1.cost.mid)} per hour** of cutting, against **${eur(now1.cost.mid)}** today (changing around ${W.tools.current} min, ${dec1(now1.per1000.mid)} failures per 1,000 operations). Chance this is cheaper than today: **${pct0(pCheaper)}**.
+
+With your costs, the cheapest change point is **${best1.R} min** (${eur(best1.cost.mid)}/h). The latest change point that keeps failures below **${riskCap} per 100 tools with 95% confidence** is **${safe1 ? safe1.R + " min" : "earlier than 140 min"}**.`}</div>`
+```
+
+### 2. What if we run faster, cut harder, or the cooling degrades?
+
+A planner wants more output: higher spindle speed, or deeper cuts (more torque). In summer, the hall warms up and the cooling margin shrinks. Each change moves the operations closer to, or further from, a physical limit. Shift the settings for every held-out operation and see what happens to failures.
+
+```{ojs}
+viewof dSpeed = Inputs.range([-20, 20], {value: 0, step: 1, label: "Spindle speed (% change)"})
+viewof dTorque = Inputs.range([-20, 20], {value: 0, step: 1, label: "Torque / depth of cut (% change)"})
+viewof dCool = Inputs.range([-2, 2], {value: 0, step: 0.1, label: "Cooling margin (K change)"})
+viewof variant = Inputs.radio(["All", "L", "M", "H"], {value: "All", label: "Product variant"})
+```
+
+```{ojs}
+//| output: false
+opsIdx = d3.range(W.ops.type.length).filter(i => variant === "All" || W.ops.type[i] === variant)
+modes = ["Overstrain", "Power", "Heat dissipation"]
+scen = (sp, tq, dc) => d3.range(S).map(j => {
+  const r = [0, 0, 0]
+  for (const i of opsIdx) {
+    const rpm = W.ops.rpm[i] * (1 + sp / 100), tau = W.ops.torque[i] * (1 + tq / 100)
+    r[0] += pOSF(j, W.ops.wear[i], tau, W.ops.type[i])
+    r[1] += pPWF(j, kW(tau, rpm))
+    r[2] += pHDF(j, W.ops.proc[i] - W.ops.air[i] + dc, rpm)
+  }
+  return r.map(v => 1000 * v / opsIdx.length)
+})
+base2 = scen(0, 0, 0)
+new2 = scen(dSpeed, dTorque, dCool)
+rows2 = modes.flatMap((m, k) => [
+  {mode: m, when: "Today", ...ci(base2.map(r => r[k]))},
+  {mode: m, when: "Scenario", ...ci(new2.map(r => r[k]))}
+])
+tot = a => a.map(r => d3.sum(r))
+totB = ci(tot(base2))
+totN = ci(tot(new2))
+diff2 = ci(tot(new2).map((v, j) => v - tot(base2)[j]))
+pWorse = share(d3.range(S), j => d3.sum(new2[j]) > d3.sum(base2[j]))
+```
+
+```{ojs}
+Plot.plot({
+  height: 240, marginLeft: 80, marginRight: 120, grid: true,
+  x: {label: "Failures per 1,000 operations →"},
+  y: {label: null, domain: ["Today", "Scenario"]},
+  fy: {label: null, domain: modes},
+  color: {domain: ["Today", "Scenario"], range: [grey, navy]},
+  marks: [
+    Plot.link(rows2, {x1: "lo", x2: "hi", y1: "when", y2: "when", fy: "mode", stroke: "when", strokeWidth: 3}),
+    Plot.dot(rows2, {x: "mid", y: "when", fy: "mode", fill: "when", r: 5, tip: true,
+      title: d => `${d.mode}, ${d.when.toLowerCase()}: ${dec1(d.mid)} per 1,000 (90%: ${dec1(d.lo)}–${dec1(d.hi)})`})
+  ]
+})
+```
+
+```{ojs}
+html`<div class="qa">${md`${variant === "All" ? "Across all variants" : `For variant **${variant}**`}, process failures go from **${dec1(totB.mid)}** to **${dec1(totN.mid)} per 1,000 operations** (change ${diff2.mid >= 0 ? "+" : ""}${dec1(diff2.mid)}, 90% range ${dec1(diff2.lo)} to ${dec1(diff2.hi)}). That is ${diff2.mid >= 0 ? "an extra" : "a saving of"} **${eur(Math.abs(diff2.mid * cFail))} per 1,000 operations** at your failure cost. Chance the scenario is worse than today: **${pct0(pWorse)}**.
+
+${dSpeed > 5 && dTorque > 5 ? "Faster *and* harder pushes power past the drive's limit: power failures dominate." : dSpeed > 5 ? "A faster spindle sheds heat better, so heat failures nearly vanish, but more jobs pass the drive's power limit." : dSpeed < -5 ? "Slower spindles shed less heat: with a thin cooling margin, heat failures climb." : dTorque > 5 ? "More torque loads worn tools harder: overstrain failures rise, and the power limit gets closer." : dCool < -0.5 ? "A thinner cooling margin hurts most at low spindle speed: heat failures rise." : "Try +10% speed with +10% torque, or a summer day with −1 K of cooling margin."}`}</div>`
+```
+
+### 3. Heavy jobs: how long can a worn tool take the load?
+
+Overstrain happens when a worn tool meets a high torque. The limit depends on the product variant. Pick the torque of a job and an acceptable risk, and read off how much wear each variant can take.
+
+```{ojs}
+viewof jobTorque = Inputs.range([20, 75], {value: 55, step: 1, label: "Torque of the job (Nm)"})
+viewof osfRisk = Inputs.range([0.1, 5], {value: 1, step: 0.1, label: "Acceptable risk per operation (%)"})
+```
+
+```{ojs}
+//| output: false
+wearG = d3.range(0, 261, 2)
+osfRows = TYPES.flatMap(t => wearG.filter(w => w >= 140).map(w => ({t, w, ...ci(d3.range(S).map(j => pOSF(j, w, jobTorque, t)))})))
+maxWear = t => {
+  const r = osfRows.filter(d => d.t === t)
+  const f = key => { const x = r.find(d => d[key] > osfRisk / 100); return x ? x.w : null }
+  return {mid: f("mid"), safe: f("hi")}
+}
+mw = Object.fromEntries(TYPES.map(t => [t, maxWear(t)]))
+vName = ({L: "low-grade (L)", M: "medium (M)", H: "premium (H)"})
+```
+
+```{ojs}
+Plot.plot({
+  height: 280, marginLeft: 50, grid: true,
+  x: {label: "Tool wear (minutes) →", domain: [140, 260]},
+  y: {label: "↑ Overstrain risk per operation", tickFormat: ".0%", domain: [0, 1]},
+  color: {legend: true, domain: TYPES.map(t => vName[t]), range: [red, amber, navy]},
+  marks: [
+    Plot.areaY(osfRows, {x: "w", y1: "lo", y2: "hi", fill: d => vName[d.t], fillOpacity: 0.15, z: "t"}),
+    Plot.line(osfRows, {x: "w", y: "mid", stroke: d => vName[d.t], z: "t", strokeWidth: 2}),
+    Plot.ruleX([W.tools.current], {stroke: "#777", strokeDasharray: "4,3"}),
+    Plot.ruleY([osfRisk / 100], {stroke: "#333", strokeDasharray: "2,3"})
+  ]
+})
+```
+
+```{ojs}
+html`<div class="qa">${md`For a **${jobTorque} Nm** job, keeping overstrain risk below **${osfRisk}%** per operation means changing the tool before:
+
+${TYPES.map(t => `- **${vName[t]}**: ${mw[t].mid === null ? "no limit within 260 min" : `${mw[t].mid} min on the best estimate, **${mw[t].safe} min to be 95% sure**`}`).join("\n")}
+
+${mw.H.mid !== null && mw.H.mid - mw.H.safe >= 6 ? `Note the premium variant's wide band: with only 2 failures on record, the model can't promise more. Run heavy premium jobs on fresh tools until the evidence grows, or run a short, controlled test.` : `Plan heavy jobs at the start of a tool's life, and light jobs at the end.`}`}</div>`
+```
+
+### 4. What if we check the riskiest operations before they run?
+
+Before each job, the model can score its risk from the planned settings and the tool's wear. An operator then checks, slows down or reschedules the flagged jobs. How many of the failures would that catch? Tested on held-out operations the model never saw.
+
+```{ojs}
+viewof flagPct = Inputs.range([0.5, 20], {value: 2, step: 0.5, label: "Operations flagged (%)"})
+```
+
+```{ojs}
+//| output: false
+// risk of each held-out operation at today's settings, per draw
+nOps = W.ops.type.length
+riskDraws = d3.range(S).map(j => d3.range(nOps).map(i => {
+  const rpm = W.ops.rpm[i], tau = W.ops.torque[i]
+  return 1 - (1 - pOSF(j, W.ops.wear[i], tau, W.ops.type[i])) * (1 - pPWF(j, kW(tau, rpm))) * (1 - pHDF(j, W.ops.proc[i] - W.ops.air[i], rpm))
+}))
+riskMean = d3.range(nOps).map(i => d3.mean(riskDraws, r => r[i]))
+order4 = d3.sort(d3.range(nOps), i => -riskMean[i])
+totFail = d3.sum(W.ops.fail)
+curve4 = d3.range(0.5, 20.01, 0.5).map(p => {
+  const top = order4.slice(0, Math.round(nOps * p / 100))
+  return {p, obs: d3.sum(top, i => W.ops.fail[i]) / totFail,
+          ...ci(riskDraws.map(r => d3.sum(top, i => r[i]) / d3.sum(r)))}
+})
+sel4 = curve4.find(d => Math.abs(d.p - flagPct) < 1e-9)
+```
+
+```{ojs}
+Plot.plot({
+  height: 280, marginLeft: 50, grid: true,
+  x: {label: "Operations flagged (%) →"},
+  y: {label: "↑ Share of failures caught", tickFormat: ".0%", domain: [0, 1]},
+  marks: [
+    Plot.areaY(curve4, {x: "p", y1: "lo", y2: "hi", fill: navy, fillOpacity: 0.2}),
+    Plot.line(curve4, {x: "p", y: "mid", stroke: navy, strokeWidth: 2}),
+    Plot.dot(curve4, {x: "p", y: "obs", fill: "#111", r: 2.5}),
+    Plot.line([[0, 0], [20, 0.2]], {stroke: "#bbb", strokeDasharray: "4,3"}),
+    Plot.ruleX([flagPct], {stroke: red, strokeDasharray: "4,3"})
+  ]
+})
+```
+
+```{ojs}
+html`<div class="qa">${md`Flagging **${flagPct}%** of operations (${int(nOps * flagPct / 100)} of ${int(nOps)}) catches **${pct0(sel4.obs)}** of the ${totFail} process failures that really happened (black dots), against a model expectation of ${pct0(sel4.mid)} (${pct0(sel4.lo)}–${pct0(sel4.hi)}). Random checks (dashed line) would catch about ${pct0(flagPct / 100)}. If a check prevents a failure, that is worth about **${eur(sel4.obs * totFail * cFail)}** on these ${int(nOps)} operations, for ${int(nOps * flagPct / 100)} checks.`}</div>`
+```
+
+## What the production manager takes away
+
+With the default assumptions (€50 per planned change, €1,000 per failure), the plan writes itself:
+
+1. **Change tools at 160–180 minutes, not 215.** At 180, about 90% fewer wear-related failures for two more tools per thousand operations; with these costs, 160 is cheapest.
+2. **Put heavy jobs on fresh tools.** On low-grade parts, a 55 Nm job should not run on a tool past about 200 minutes.
+3. **Speed up or cut harder, not both.** Either one quadruples power trips; together, process failures become five times as common.
+4. **Watch the cooling in summer.** One kelvin less cooling margin makes heat failures four times as common.
+5. **Score jobs before they run.** Checking 2% of operations catches more than half of the process failures.
+6. **Treat premium-variant limits as unknown.** Two failures are not enough evidence. A short controlled test would settle it.
+
+And for each point, the manager knows **how sure** it is, because the model says so.
+
+## What Human Intelligence brings
+
+::: {.pitch}
+**Your engineers' knowledge, used.** Datasheet ratings and operators' experience go into the model explicitly, as priors you can see and change. That is how it gives sensible answers with only a few dozen failures, where a black-box model would need thousands.
+
+**Uncertainty you can act on.** Every answer comes with its range and its probability. You'll know when the data is strong enough to change the maintenance plan, and when a short test is the better spend.
+
+**What-if, not just what-was.** Change a setting and see the consequence before you change the machine, as on this page.
+
+**Checked against reality.** Every model is tested on data it has never seen, and we show you the result.
+
+**Yours to keep.** Open, reproducible code (Python, PyMC) and an interactive page like this one, built on your own machine logs.
+:::
+
+Have machine logs, maintenance records, or a quality problem where failures are rare and the stakes are high? **[Let's talk](../about.qmd)**.
+
+## Data, method and caveats
+
+- **Data:** S. Matzka (2020), *Explainable Artificial Intelligence for Predictive Maintenance Applications*, Third International Conference on Artificial Intelligence for Industries (AI4I), pp. 69–74. [AI4I 2020 Predictive Maintenance Dataset](https://archive.ics.uci.edu/dataset/601/ai4i+2020+predictive+maintenance+dataset), UCI Machine Learning Repository, [doi:10.24432/C5HS5C](https://doi.org/10.24432/C5HS5C), CC BY 4.0.
+- **Synthetic data.** The dataset was generated from documented rules, so its limits are sharp and the model finds them precisely. Real machines are noisier; the model's width parameters exist for that, and its ranges will be wider on real logs.
+- **Costs are assumptions.** €50 and €1,000 are placeholders. Every cost on this page follows the yellow bar.
+- **Wear-related failures** combine tool breakage and overstrain. The replacement analysis averages over today's mix of jobs and variants; a plant with heavier jobs would change tools earlier.
+- **Random failures** (0.1% of operations, independent of any setting) are not modelled: no setting can prevent them.
+- **Reproducible:** the full code is in this repository (`analysis.py`). Results on this page come from `results/web.json`, regenerated on every run.
